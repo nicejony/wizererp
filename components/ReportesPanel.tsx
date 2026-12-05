@@ -37,7 +37,7 @@ export default function ReportesPanel() {
 
   const [cargandoRentabilidad, setCargandoRentabilidad] = useState(true);
   const [rentabilidadPorArticulo, setRentabilidadPorArticulo] = useState<
-    { nombre: string; costoArs: number; precioMinorista: number; rentabilidad: number }[]
+    { nombre: string; costoArs: number; precioMayorista: number; rentabilidad: number }[]
   >([]);
 
   const cargarDatos = useCallback(async () => {
@@ -160,7 +160,7 @@ export default function ReportesPanel() {
         traerTodo<any>((d, h) =>
           supabase
             .from("productos")
-            .select("nombre, costo, moneda_costo, precio_minorista")
+            .select("nombre, costo, moneda_costo, moneda_venta, precio_mayorista")
             .eq("activo", true)
             .order("id")
             .range(d, h)
@@ -169,13 +169,15 @@ export default function ReportesPanel() {
       ]);
       const tipoCambio = Number(tipoCambioData?.valor) || 1;
 
+      // La rentabilidad se calcula sobre el precio MAYORISTA, que es la base de venta
       const filas = productos
-        .filter((p) => Number(p.precio_minorista) > 0)
+        .filter((p) => Number(p.precio_mayorista) > 0)
         .map((p) => {
           const costoArs = p.moneda_costo === "USD" ? Number(p.costo) * tipoCambio : Number(p.costo);
-          const precioMinorista = Number(p.precio_minorista);
-          const rentabilidad = ((precioMinorista - costoArs) / precioMinorista) * 100;
-          return { nombre: p.nombre, costoArs, precioMinorista, rentabilidad };
+          const precioMayorista =
+            p.moneda_venta === "USD" ? Number(p.precio_mayorista) * tipoCambio : Number(p.precio_mayorista);
+          const rentabilidad = ((precioMayorista - costoArs) / precioMayorista) * 100;
+          return { nombre: p.nombre, costoArs, precioMayorista, rentabilidad };
         })
         .sort((a, b) => b.rentabilidad - a.rentabilidad);
 
@@ -362,7 +364,7 @@ export default function ReportesPanel() {
 
       <div className="card">
         <p className="mb-1 text-sm font-medium text-neutral-500">Rentabilidad por artículo</p>
-        <p className="mb-4 text-xs text-neutral-400">De más rentable a menos rentable (en base al precio minorista actual).</p>
+        <p className="mb-4 text-xs text-neutral-400">De más rentable a menos rentable (en base al precio mayorista actual).</p>
         {cargandoRentabilidad ? (
           <p className="text-sm text-neutral-400">Cargando...</p>
         ) : (
@@ -373,7 +375,7 @@ export default function ReportesPanel() {
                   <th className="py-2">#</th>
                   <th className="py-2">Producto</th>
                   <th className="py-2 text-right">Costo</th>
-                  <th className="py-2 text-right">P. Minorista</th>
+                  <th className="py-2 text-right">P. Mayorista</th>
                   <th className="py-2 text-right">Rentabilidad</th>
                 </tr>
               </thead>
@@ -383,7 +385,7 @@ export default function ReportesPanel() {
                     <td className="py-2 text-neutral-400">{i + 1}</td>
                     <td className="py-2 font-medium">{f.nombre}</td>
                     <td className="py-2 text-right">${formatearMoneda(f.costoArs)}</td>
-                    <td className="py-2 text-right">${formatearMoneda(f.precioMinorista)}</td>
+                    <td className="py-2 text-right">${formatearMoneda(f.precioMayorista)}</td>
                     <td className="py-2 text-right">
                       <span className={`font-semibold ${f.rentabilidad < 20 ? "text-red-600" : "text-green-700"}`}>
                         {f.rentabilidad.toFixed(1)}%
@@ -394,7 +396,7 @@ export default function ReportesPanel() {
                 {rentabilidadPorArticulo.length === 0 && (
                   <tr>
                     <td colSpan={5} className="py-6 text-center text-neutral-400">
-                      No hay productos con precio minorista cargado.
+                      No hay productos con precio mayorista cargado.
                     </td>
                   </tr>
                 )}
