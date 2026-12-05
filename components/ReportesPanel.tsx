@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { formatearMoneda } from "@/lib/format";
+import { traerTodo } from "@/lib/traerTodo";
 import TopVendidosWidget from "@/components/TopVendidosWidget";
 
 function hoyISO() {
@@ -21,6 +22,7 @@ export default function ReportesPanel() {
   const [desde, setDesde] = useState(hace6MesesISO());
   const [hasta, setHasta] = useState(hoyISO());
   const [cargando, setCargando] = useState(true);
+  const [errorCarga, setErrorCarga] = useState<string | null>(null);
 
   const [ventasTotal, setVentasTotal] = useState(0);
   const [margenTotal, setMargenTotal] = useState(0);
@@ -34,124 +36,153 @@ export default function ReportesPanel() {
   const [sinVentas, setSinVentas] = useState<string[]>([]);
 
   const [cargandoRentabilidad, setCargandoRentabilidad] = useState(true);
-    const [rentabilidadPorArticulo, setRentabilidadPorArticulo] = useState<
-    { nombre: string; costoArs: number; precioMayorista: number; rentabilidad: number }[]
+  const [rentabilidadPorArticulo, setRentabilidadPorArticulo] = useState<
+    { nombre: string; costoArs: number; precioMinorista: number; rentabilidad: number }[]
   >([]);
 
   const cargarDatos = useCallback(async () => {
     setCargando(true);
+    setErrorCarga(null);
 
-    const { data: itemsVenta } = await supabase
-      .from("documento_items")
-      .select(
-        "cantidad, subtotal, costo_unitario, documentos!inner(tipo, fecha), producto_variantes(color, productos(nombre))"
-      )
-      .eq("documentos.tipo", "venta")
-      .gte("documentos.fecha", desde)
-      .lte("documentos.fecha", hasta);
+    try {
+      // Todas las ventas del período (se piden de a 1000 hasta traerlas todas)
+      const itemsVenta = await traerTodo<any>((d, h) =>
+        supabase
+          .from("documento_items")
+          .select(
+            "cantidad, subtotal, costo_unitario, documentos!inner(tipo, fecha), producto_variantes(color, productos(nombre))"
+          )
+          .eq("documentos.tipo", "venta")
+          .gte("documentos.fecha", desde)
+          .lte("documentos.fecha", hasta)
+          .order("id")
+          .range(d, h)
+      );
 
-    const { data: tipoCambioData } = await supabase.from("tipo_cambio").select("valor").limit(1).single();
-    const tipoCambio = Number(tipoCambioData?.valor) || 1;
+      const { data: tipoCambioData } = await supabase.from("tipo_cambio").select("valor").limit(1).single();
+      const tipoCambio = Number(tipoCambioData?.valor) || 1;
 
-    const { data: stockResumen } = await supabase
-      .from("variante_resumen")
-      .select("producto_id, color, stock_total")
-      .eq("activo", true)
-      .gt("stock_total", 0);
+      const stockResumen = await traerTodo<any>((d, h) =>
+        supabase
+          .from("variante_resumen")
+          .select("producto_id, color, stock_total")
+          .eq("activo", true)
+          .gt("stock_total", 0)
+          .order("producto_id")
+          .order("color")
+          .range(d, h)
+      );
 
-    const idsProductos = [...new Set((stockResumen ?? []).map((v: any) => v.producto_id))];
-    const { data: productosData } =
-      idsProductos.length > 0
-        ? await supabase.from("productos").select("id, nombre, costo, moneda_costo").in("id", idsProductos)
-        : { data: [] };
-    const productoPorId: Record<string, any> = {};
-    for (const p of productosData ?? []) productoPorId[p.id] = p;
+      const productosData = await traerTodo<any>((d, h) =>
+        supabase.from("productos").select("id, nombre, costo, moneda_costo").order("id").range(d, h)
+      );
+      const productoPorId: Record<string, any> = {};
+      for (const p of productosData) productoPorId[p.id] = p;
 
-    const mesesMap: Record<string, { ventas: number; margen: number; orden: string }> = {};
-    const productoTotales: Record<string, { cantidad: number; monto: number }> = {};
-    const productosVendidosSet = new Set<string>();
+      const mesesMap: Record<string, { ventas: number; margen: number; orden: string }> = {};
+      const productoTotales: Record<string, { cantidad: number; monto: number }> = {};
+      const productosVendidosSet = new Set<string>();
 
-    let vTotal = 0;
-    let mTotal = 0;
-    let unidades = 0;
+      let vTotal = 0;
+      let mTotal = 0;
+      let unidades = 0;
 
-    for (const item of (itemsVenta ?? []) as any[]) {
-      const fecha = new Date(item.documentos.fecha);
-      const orden = `${fecha.getFullYear()}-${String(fecha.getMonth() + 1).padStart(2, "0")}`;
-      const key = fecha.toLocaleDateString("es-AR", { month: "short", year: "2-digit" });
-      const subtotal = Number(item.subtotal);
-      const margen = subtotal - Number(item.cantidad) * Number(item.costo_unitario);
+      for (const item of itemsVenta) {
+        // El mes se toma del texto de la fecha (AAAA-MM-DD) para que el día 1 no caiga en el mes anterior por la zona horaria
+        const [anio, mesNum] = String(item.documentos.fecha).split("-");
+        const orden = `${anio}-${mesNum}`;
+        const key = new Date(Number(anio), Number(mesNum) - 1, 1).toLocaleDateString("es-AR", {
+          month: "short",
+          year: "2-digit",
+        });
+        const subtotal = Number(item.subtotal);
+        const margen = subtotal - Number(item.cantidad) * Number(item.costo_unitario);
 
-      if (!mesesMap[key]) mesesMap[key] = { ventas: 0, margen: 0, orden };
-      mesesMap[key].ventas += subtotal;
-      mesesMap[key].margen += margen;
+        if (!mesesMap[key]) mesesMap[key] = { ventas: 0, margen: 0, orden };
+        mesesMap[key].ventas += subtotal;
+        mesesMap[key].margen += margen;
 
-      vTotal += subtotal;
-      mTotal += margen;
-      unidades += Number(item.cantidad);
+        vTotal += subtotal;
+        mTotal += margen;
+        unidades += Number(item.cantidad);
 
-      const nombre = item.producto_variantes?.productos?.nombre ?? "—";
-      if (!productoTotales[nombre]) productoTotales[nombre] = { cantidad: 0, monto: 0 };
-      productoTotales[nombre].cantidad += Number(item.cantidad);
-      productoTotales[nombre].monto += subtotal;
-      productosVendidosSet.add(nombre);
+        const nombre = item.producto_variantes?.productos?.nombre ?? "—";
+        if (!productoTotales[nombre]) productoTotales[nombre] = { cantidad: 0, monto: 0 };
+        productoTotales[nombre].cantidad += Number(item.cantidad);
+        productoTotales[nombre].monto += subtotal;
+        productosVendidosSet.add(nombre);
+      }
+
+      const ventasPorMesArr = Object.entries(mesesMap)
+        .sort((a, b) => a[1].orden.localeCompare(b[1].orden))
+        .map(([mes, v]) => ({ mes, ventas: v.ventas, margen: v.margen }));
+
+      const topArr = Object.entries(productoTotales)
+        .sort((a, b) => b[1].cantidad - a[1].cantidad)
+        .slice(0, 10)
+        .map(([nombre, v]) => ({ nombre, cantidad: v.cantidad, monto: v.monto }));
+
+      let valorTotalStock = 0;
+      const filasStock = stockResumen
+        .map((v: any) => {
+          const p = productoPorId[v.producto_id];
+          if (!p) return null;
+          const costoArs = p.moneda_costo === "USD" ? Number(p.costo) * tipoCambio : Number(p.costo);
+          const valorTotal = Number(v.stock_total) * costoArs;
+          valorTotalStock += valorTotal;
+          return { nombre: p.nombre, color: v.color, stock: Number(v.stock_total), costoUnitarioArs: costoArs, valorTotal };
+        })
+        .filter(Boolean)
+        .sort((a: any, b: any) => b.valorTotal - a.valorTotal) as any[];
+
+      const idsConStock = new Set(stockResumen.map((v: any) => v.producto_id));
+      const nombresConStock = new Set(productosData.filter((p) => idsConStock.has(p.id)).map((p) => p.nombre));
+      const sinVentasArr = [...nombresConStock].filter((n) => !productosVendidosSet.has(n)).slice(0, 10);
+
+      setVentasTotal(vTotal);
+      setMargenTotal(mTotal);
+      setUnidadesVendidas(unidades);
+      setValorStock(valorTotalStock);
+      setVentasPorMes(ventasPorMesArr);
+      setTopProductos(topArr);
+      setStockPorArticulo(filasStock);
+      setSinVentas(sinVentasArr);
+    } catch (e: any) {
+      setErrorCarga(e?.message ?? "No se pudieron cargar los reportes.");
     }
-
-    const ventasPorMesArr = Object.entries(mesesMap)
-      .sort((a, b) => a[1].orden.localeCompare(b[1].orden))
-      .map(([mes, v]) => ({ mes, ventas: v.ventas, margen: v.margen }));
-
-    const topArr = Object.entries(productoTotales)
-      .sort((a, b) => b[1].cantidad - a[1].cantidad)
-      .slice(0, 10)
-      .map(([nombre, v]) => ({ nombre, cantidad: v.cantidad, monto: v.monto }));
-
-    let valorTotalStock = 0;
-    const filasStock = (stockResumen ?? [])
-      .map((v: any) => {
-        const p = productoPorId[v.producto_id];
-        if (!p) return null;
-        const costoArs = p.moneda_costo === "USD" ? Number(p.costo) * tipoCambio : Number(p.costo);
-        const valorTotal = Number(v.stock_total) * costoArs;
-        valorTotalStock += valorTotal;
-        return { nombre: p.nombre, color: v.color, stock: Number(v.stock_total), costoUnitarioArs: costoArs, valorTotal };
-      })
-      .filter(Boolean)
-      .sort((a: any, b: any) => b.valorTotal - a.valorTotal) as any[];
-
-    const nombresConStock = new Set((productosData ?? []).map((p) => p.nombre));
-    const sinVentasArr = [...nombresConStock].filter((n) => !productosVendidosSet.has(n)).slice(0, 10);
-
-    setVentasTotal(vTotal);
-    setMargenTotal(mTotal);
-    setUnidadesVendidas(unidades);
-    setValorStock(valorTotalStock);
-    setVentasPorMes(ventasPorMesArr);
-    setTopProductos(topArr);
-    setStockPorArticulo(filasStock);
-    setSinVentas(sinVentasArr);
     setCargando(false);
   }, [desde, hasta]);
 
-   const cargarRentabilidad = useCallback(async () => {
+  const cargarRentabilidad = useCallback(async () => {
     setCargandoRentabilidad(true);
-    const [{ data: productos }, { data: tipoCambioData }] = await Promise.all([
-      supabase.from("productos").select("nombre, costo, moneda_costo, precio_mayorista").eq("activo", true),
-      supabase.from("tipo_cambio").select("valor").limit(1).single(),
-    ]);
-    const tipoCambio = Number(tipoCambioData?.valor) || 1;
+    try {
+      const [productos, { data: tipoCambioData }] = await Promise.all([
+        traerTodo<any>((d, h) =>
+          supabase
+            .from("productos")
+            .select("nombre, costo, moneda_costo, precio_minorista")
+            .eq("activo", true)
+            .order("id")
+            .range(d, h)
+        ),
+        supabase.from("tipo_cambio").select("valor").limit(1).single(),
+      ]);
+      const tipoCambio = Number(tipoCambioData?.valor) || 1;
 
-    const filas = (productos ?? [])
-      .filter((p) => Number(p.precio_mayorista) > 0)
-      .map((p) => {
-        const costoArs = p.moneda_costo === "USD" ? Number(p.costo) * tipoCambio : Number(p.costo);
-        const precioMayorista = Number(p.precio_mayorista);
-        const rentabilidad = ((precioMayorista - costoArs) / precioMayorista) * 100;
-        return { nombre: p.nombre, costoArs, precioMayorista, rentabilidad };
-      })
-      .sort((a, b) => b.rentabilidad - a.rentabilidad);
+      const filas = productos
+        .filter((p) => Number(p.precio_minorista) > 0)
+        .map((p) => {
+          const costoArs = p.moneda_costo === "USD" ? Number(p.costo) * tipoCambio : Number(p.costo);
+          const precioMinorista = Number(p.precio_minorista);
+          const rentabilidad = ((precioMinorista - costoArs) / precioMinorista) * 100;
+          return { nombre: p.nombre, costoArs, precioMinorista, rentabilidad };
+        })
+        .sort((a, b) => b.rentabilidad - a.rentabilidad);
 
-    setRentabilidadPorArticulo(filas);
+      setRentabilidadPorArticulo(filas);
+    } catch {
+      setRentabilidadPorArticulo([]);
+    }
     setCargandoRentabilidad(false);
   }, []);
 
@@ -210,6 +241,12 @@ export default function ReportesPanel() {
           </div>
         </div>
       </div>
+
+      {errorCarga && (
+        <div className="card border border-red-200 bg-red-50 text-sm text-red-700">
+          No se pudieron cargar los reportes: {errorCarga}
+        </div>
+      )}
 
       {cargando ? (
         <p className="text-sm text-neutral-400">Cargando...</p>
@@ -336,7 +373,7 @@ export default function ReportesPanel() {
                   <th className="py-2">#</th>
                   <th className="py-2">Producto</th>
                   <th className="py-2 text-right">Costo</th>
-                                    <th className="py-2 text-right">P. Mayorista</th>
+                  <th className="py-2 text-right">P. Minorista</th>
                   <th className="py-2 text-right">Rentabilidad</th>
                 </tr>
               </thead>
@@ -346,7 +383,7 @@ export default function ReportesPanel() {
                     <td className="py-2 text-neutral-400">{i + 1}</td>
                     <td className="py-2 font-medium">{f.nombre}</td>
                     <td className="py-2 text-right">${formatearMoneda(f.costoArs)}</td>
-                                        <td className="py-2 text-right">${formatearMoneda(f.precioMayorista)}</td>
+                    <td className="py-2 text-right">${formatearMoneda(f.precioMinorista)}</td>
                     <td className="py-2 text-right">
                       <span className={`font-semibold ${f.rentabilidad < 20 ? "text-red-600" : "text-green-700"}`}>
                         {f.rentabilidad.toFixed(1)}%
