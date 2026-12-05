@@ -1,17 +1,25 @@
 import { createClient } from "@/lib/supabase/server";
 import Link from "next/link";
 import { calcularSaldos, conMoneda } from "@/lib/monedas";
+import { traerTodo } from "@/lib/traerTodo";
 import { Users } from "lucide-react";
 
 export default async function ClientesPage() {
   const supabase = createClient();
-  const [{ data: clientes }, { data: movimientos }] = await Promise.all([
+  const [{ data: clientes }, movimientos] = await Promise.all([
     supabase.from("clientes").select("*").eq("activo", true).order("nombre"),
-    supabase.from("movimientos_cuenta").select("entidad_id, tipo, monto, moneda").eq("entidad_tipo", "cliente"),
+    traerTodo((d, h) =>
+      supabase
+        .from("movimientos_cuenta")
+        .select("entidad_id, tipo, monto, moneda")
+        .eq("entidad_tipo", "cliente")
+        .order("id")
+        .range(d, h)
+    ),
   ]);
 
   // El saldo se calcula siempre desde los movimientos de cuenta corriente, separado por moneda
-  const saldos = calcularSaldos(movimientos ?? []);
+  const saldos = calcularSaldos(movimientos);
 
   return (
     <div>
