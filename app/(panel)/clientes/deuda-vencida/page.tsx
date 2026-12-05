@@ -1,12 +1,15 @@
 import { createClient } from "@/lib/supabase/server";
 import Link from "next/link";
 import { conMoneda, normalizarMoneda, Moneda } from "@/lib/monedas";
+import { traerTodo } from "@/lib/traerTodo";
 
 export default async function DeudaVencidaPage() {
   const supabase = createClient();
 
-  const [{ data: movimientos }, { data: clientes }] = await Promise.all([
-    supabase.from("movimientos_cuenta").select("*").eq("entidad_tipo", "cliente"),
+  const [movimientos, { data: clientes }] = await Promise.all([
+    traerTodo((d, h) =>
+      supabase.from("movimientos_cuenta").select("*").eq("entidad_tipo", "cliente").order("id").range(d, h)
+    ),
     supabase.from("clientes").select("id, nombre"),
   ]);
 
@@ -14,7 +17,7 @@ export default async function DeudaVencidaPage() {
   const saldos: Record<string, number> = {};
   const cargoMasViejo: Record<string, string> = {};
 
-  for (const m of movimientos ?? []) {
+  for (const m of movimientos as any[]) {
     const clave = `${m.entidad_id}|${normalizarMoneda(m.moneda)}`;
     const signo = m.tipo === "cargo" ? 1 : -1;
     saldos[clave] = (saldos[clave] ?? 0) + signo * Number(m.monto);
