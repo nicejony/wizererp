@@ -1,27 +1,36 @@
 import { createClient } from "@/lib/supabase/server";
 import Link from "next/link";
+import { traerTodo } from "@/lib/traerTodo";
 
 export default async function SinRotacionPage() {
   const supabase = createClient();
 
-  const { data: stockResumen } = await supabase
-    .from("variante_resumen")
-    .select("producto_id")
-    .eq("activo", true)
-    .gt("stock_total", 0);
+  const [stockResumen, productos, itemsVenta] = await Promise.all([
+    traerTodo((d, h) =>
+      supabase
+        .from("variante_resumen")
+        .select("producto_id")
+        .eq("activo", true)
+        .gt("stock_total", 0)
+        .order("producto_id")
+        .order("color")
+        .range(d, h)
+    ),
+    traerTodo((d, h) => supabase.from("productos").select("id, nombre, codigo").order("id").range(d, h)),
+    traerTodo((d, h) =>
+      supabase
+        .from("documento_items")
+        .select("documentos!inner(tipo, fecha), producto_variantes(producto_id)")
+        .eq("documentos.tipo", "venta")
+        .order("id")
+        .range(d, h)
+    ),
+  ]);
 
-  const idsConStock = [...new Set((stockResumen ?? []).map((v: any) => v.producto_id))];
-
-  const { data: productos } =
-    idsConStock.length > 0 ? await supabase.from("productos").select("id, nombre, codigo").in("id", idsConStock) : { data: [] };
-
-  const { data: itemsVenta } = await supabase
-    .from("documento_items")
-    .select("documentos!inner(tipo, fecha), producto_variantes(producto_id)")
-    .eq("documentos.tipo", "venta");
+  const idsConStock = new Set(stockResumen.map((v: any) => v.producto_id));
 
   const ultimaVentaPorProducto: Record<string, string> = {};
-  for (const item of (itemsVenta ?? []) as any[]) {
+  for (const item of itemsVenta as any[]) {
     const productoId = item.producto_variantes?.producto_id;
     const fecha = item.documentos?.fecha;
     if (!productoId || !fecha) continue;
@@ -31,7 +40,8 @@ export default async function SinRotacionPage() {
   }
 
   const hoy = new Date();
-  const sinRotacion = (productos ?? [])
+  const sinRotacion = (productos as any[])
+    .filter((p) => idsConStock.has(p.id))
     .map((p) => {
       const ultimaVenta = ultimaVentaPorProducto[p.id];
       const dias = ultimaVenta ? Math.floor((hoy.getTime() - new Date(ultimaVenta).getTime()) / 86400000) : null;
