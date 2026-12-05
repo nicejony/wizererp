@@ -2,20 +2,23 @@ import { createClient } from "@/lib/supabase/server";
 import CuentasCorrientesPanel from "@/components/CuentasCorrientesPanel";
 import BotonImprimir from "@/components/BotonImprimir";
 import { calcularSaldos } from "@/lib/monedas";
+import { traerTodo } from "@/lib/traerTodo";
 import { Wallet } from "lucide-react";
 
 export default async function CuentasCorrientesPage() {
   const supabase = createClient();
 
-  const [{ data: movimientos }, { data: clientes }, { data: proveedores }, { data: tipoCambioData }] = await Promise.all([
-    supabase.from("movimientos_cuenta").select("*").order("fecha", { ascending: false }),
+  const [movimientos, { data: clientes }, { data: proveedores }, { data: tipoCambioData }] = await Promise.all([
+    traerTodo((d, h) =>
+      supabase.from("movimientos_cuenta").select("*").order("fecha", { ascending: false }).order("id").range(d, h)
+    ),
     supabase.from("clientes").select("id, nombre"),
     supabase.from("proveedores").select("id, nombre").eq("activo", true),
     supabase.from("tipo_cambio").select("valor").limit(1).single(),
   ]);
 
   const tipoCambio = Number(tipoCambioData?.valor) || 1;
-  const saldos = calcularSaldos(movimientos ?? []);
+  const saldos = calcularSaldos(movimientos);
 
   // Se ordena por la magnitud de la deuda (los dólares se pasan a pesos solo para comparar el orden)
   function armar(lista: { id: string; nombre: string }[]) {
@@ -41,7 +44,7 @@ export default async function CuentasCorrientesPage() {
       <CuentasCorrientesPanel
         clientesConSaldo={clientesConSaldo}
         proveedoresConSaldo={proveedoresConSaldo}
-        movimientosIniciales={movimientos ?? []}
+        movimientosIniciales={movimientos}
       />
     </div>
   );
