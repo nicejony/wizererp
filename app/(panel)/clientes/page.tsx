@@ -27,9 +27,14 @@ export default async function ClientesPage() {
         <h1 className="flex items-center gap-2 text-2xl font-semibold">
           <Users className="text-violet-600" size={22} /> Clientes
         </h1>
-        <Link href="/clientes/nuevo" className="btn-primary">
-          + Nuevo cliente
-        </Link>
+        <div className="flex items-center gap-2">
+          <Link href="/clientes/datos-fiscales" className="btn-secondary">
+            🧾 Datos fiscales
+          </Link>
+          <Link href="/clientes/nuevo" className="btn-primary">
+            + Nuevo cliente
+          </Link>
+        </div>
       </div>
 
       <div className="card overflow-x-auto p-0">
