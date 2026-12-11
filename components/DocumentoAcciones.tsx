@@ -101,6 +101,9 @@ export default function DocumentoAcciones({
     if (estado !== "confirmado") return <span className="text-xs text-neutral-400">—</span>;
     return (
       <div className="flex flex-col items-end gap-1">
+        <Link href={`/documentos/${documentoId}/factura`} className="text-xs font-medium text-violet-600 hover:underline">
+          🧾 Vista previa de factura
+        </Link>
         <Link href={`/documentos/${documentoId}/devolucion`} className="text-xs font-medium text-violet-600 hover:underline">
           Generar devolución
         </Link>
