@@ -15,7 +15,9 @@ export default function FacturaPreview({ documento, items, emisor }: { documento
   const supabase = createClient();
   const cliente = documento.clientes;
 
-  const [modo, setModo] = useState<ModoPrecio>(cliente?.precios_incluyen_iva ? "final" : "neto");
+  // Los precios mayoristas son finales (IVA incluido): solo se trata como "neto" si el cliente está marcado así a propósito
+  const predeterminadoFinal = cliente?.precios_incluyen_iva !== false;
+  const [modo, setModo] = useState<ModoPrecio>(predeterminadoFinal ? "final" : "neto");
   const [tipo, setTipo] = useState<"A" | "B">(tipoSugerido(cliente?.condicion_iva));
 
   const monedaDoc: "ARS" | "USD" = documento.moneda === "USD" ? "USD" : "ARS";
@@ -71,7 +73,7 @@ export default function FacturaPreview({ documento, items, emisor }: { documento
     );
   }
 
-  const cambioDePredeterminado = (modo === "final") !== !!cliente?.precios_incluyen_iva;
+  const cambioDePredeterminado = (modo === "final") !== predeterminadoFinal;
 
   async function guardarPredeterminado() {
     if (!cliente?.id) return;
@@ -147,8 +149,8 @@ export default function FacturaPreview({ documento, items, emisor }: { documento
         <label>
           <span className="mb-1 block text-xs text-neutral-400">Los precios de este cliente son</span>
           <select className="input" value={modo} onChange={(e) => setModo(e.target.value as ModoPrecio)}>
-            <option value="neto">Netos (se les suma el IVA)</option>
             <option value="final">Con IVA incluido (precio final)</option>
+            <option value="neto">Netos (se les suma el IVA)</option>
           </select>
           {cambioDePredeterminado && (
             <button onClick={guardarPredeterminado} className="mt-1 text-xs text-violet-600 hover:underline">
